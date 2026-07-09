@@ -1,0 +1,36 @@
+# stream 模块：四层 TCP 代理 + TLS 终结
+# 对外：Let's Encrypt via DuckDNS 真实证书 + TLS 1.3（彻底替换 CS 指纹）
+# 对内：明文 TCP 透传给 TeamServer（内网无需再加密）
+# 注：DNS-01 验证无需 HTTP server 块，不监听 80 端口
+
+load_module /usr/lib/nginx/modules/ngx_stream_module.so;
+
+events {
+    worker_connections 1024;
+}
+
+stream {
+    upstream teamserver_backend {
+        server teamserver:50050;
+    }
+
+    server {
+        listen 50050 ssl;
+
+        # Let's Encrypt 证书（acme.sh 管理）或降级自签名证书
+        ssl_certificate     /etc/nginx/certs/server.crt;
+        ssl_certificate_key /etc/nginx/certs/server.key;
+
+        # 现代 TLS 配置 — 替换 CS 原有 JA3/JA3S 指纹
+        ssl_protocols       TLSv1.2 TLSv1.3;
+        ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384;
+        ssl_prefer_server_ciphers on;
+        ssl_session_cache   shared:SSL:10m;
+        ssl_session_timeout 10m;
+
+        # 解密后透传 TCP 给 TeamServer
+        proxy_pass          teamserver_backend;
+        proxy_timeout       3600s;
+        proxy_connect_timeout 10s;
+    }
+}

@@ -1,0 +1,86 @@
+services:
+  # ─── TeamServer（核心服务）─────────────────────────────────────────────────
+  teamserver:
+    build:
+      context: ./Server
+      dockerfile: Dockerfile
+    image: cobaltstrike-teamserver:4.9.1
+    container_name: cs-teamserver
+    platform: linux/amd64
+    # 端口不直接对外暴露，由 Nginx 反代承接
+    # 如需直连（不使用 Nginx），取消下方 ports 注释并注释掉 nginx 服务块
+    # ports:
+    #   - "50050:50050"
+    expose:
+      - "50050"
+    ports:
+      - "80:80"       # HTTP Listener（按 Malleable Profile 按需开启）
+      - "443:443"     # HTTPS Listener（按 Malleable Profile 按需开启）
+    environment:
+      - COBALT_STRIKE_IP=${COBALT_STRIKE_IP}            # ← 必填：TeamServer 对外公网 IP
+      - COBALT_STRIKE_PASSWORD=${COBALT_STRIKE_PASSWORD} # ← 必填：Operator 连接密码
+      - KEYSTORE_PASS=${KEYSTORE_PASS:-0123456}         # SSL keystore 密码
+      - CERT_CN=${CERT_CN:-localhost}                   # keystore 证书 CN 字段
+      - RESET_KEYSTORE=${RESET_KEYSTORE:-false}         # 设为 true 可重置 SSL 证书
+      - COBALT_STRIKE_PROFILE=${COBALT_STRIKE_PROFILE:-} # Malleable C2 Profile 路径（可选）
+    volumes:
+      - ./Server/logs:/app/logs           # 连接日志持久化
+      - ./Server/data:/app/data           # Beacon 数据持久化
+      - ./profiles:/app/profiles          # Malleable C2 Profile 目录（热挂载）
+    restart: unless-stopped
+    networks:
+      - cs-network
+
+  # ─── Nginx 反代（可选：TCP 指纹混淆层）──────────────────────────────────────
+  # 启用后，外部连接经由 Nginx 完成 TLS 握手（替换 CS 指纹），再透传给 TeamServer
+  # 提供 DUCKDNS_TOKEN → 自动申请 Let's Encrypt 真实证书（DNS-01，无需开放 80 端口）
+  # 不提供 Token → 自动降级为自签名证书（仍能替换 JA3/JA3S 指纹）
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    image: cs-nginx-proxy:latest
+    container_name: cs-nginx-proxy
+    ports:
+      # DNS-01 验证无需开放 80 端口！
+      - "50050:50050"   # 对外管理端口，可按需改为其他端口（如 "40000:50050"）
+    environment:
+      # ── DuckDNS 模式（推荐：免费 + 全自动 + 无需 80 端口）─────────────────
+      - DUCKDNS_DOMAIN=${DUCKDNS_DOMAIN:-}              # ← 填写子域名（不含 .duckdns.org）
+      - DUCKDNS_TOKEN=${DUCKDNS_TOKEN:-}                # ← 从 duckdns.org 复制 Token
+      # ── 降级模式（不填 DuckDNS 信息时自动启用）────────────────────────────
+      - USE_SELFSIGNED=${USE_SELFSIGNED:-false}          # true = 强制自签名
+      - NGINX_CERT_CN=${NGINX_CERT_CN:-api.internal.corp} # 自签名证书 CN
+    volumes:
+      - ./nginx/certs:/etc/nginx/certs     # 证书持久化（避免每次重启重新申请）
+      - /root/.acme.sh:/root/.acme.sh      # acme.sh 状态持久化（含续期计划信息）
+    depends_on:
+      - teamserver
+    restart: unless-stopped
+    networks:
+      - cs-network
+
+  # ─── Client（基于 noVNC 的 Web GUI）─────────────────────────────────────────
+  client:
+    build:
+      context: ./Client
+      dockerfile: Dockerfile
+    image: cobaltstrike-client:4.9.1
+    container_name: cs-client
+    platform: linux/amd64
+    ports:
+      - "6080:6080"   # 浏览器访问: http://localhost:6080/
+    environment:
+      - RESOLUTION=${RESOLUTION:-1440x900x24}
+      - VNC_PASSWORD=${VNC_PASSWORD}        # ← 强烈建议设置
+    volumes:
+      - ./Client/scripts:/app/scripts       # .cna 脚本热加载（无需重建镜像）
+    depends_on:
+      - teamserver
+    restart: unless-stopped
+    networks:
+      - cs-network
+
+networks:
+  cs-network:
+    driver: bridge

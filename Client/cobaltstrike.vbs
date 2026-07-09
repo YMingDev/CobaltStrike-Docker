@@ -1,0 +1,1 @@
+CreateObject("Wscript.Shell").Run "java -XX:ParallelGCThreads=4 -XX:+AggressiveHeap -XX:+UseParallelGC -javaagent:CSAgent.jar=CSAgent.properties -javaagent:uHook.jar -Duser.language=en -jar cobaltstrike-client.jar", 0, false
