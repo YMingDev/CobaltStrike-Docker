@@ -1,16 +1,18 @@
 FROM nginx:alpine
 
-# acme.sh 依赖：curl（API 请求）、openssl（证书操作）、socat（acme.sh 内部使用）、bash、gettext（envsubst）
+# 运行时依赖：curl（API 请求 / acme.sh 安装）、openssl（证书生成）、
+#             socat（acme.sh 内部使用）、bash（脚本运行）、gettext（envsubst）
 RUN apk add --no-cache curl openssl socat bash gettext
 
-# 安装 acme.sh（纯 shell，无需 Python，比 certbot 轻量得多）
-RUN curl https://get.acme.sh | sh -s email=placeholder@example.com
-
+# 拷贝配置模板与所有脚本
 COPY nginx.conf.template /etc/nginx/nginx.conf.template
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY entrypoint.sh       /entrypoint.sh
+COPY scripts/            /scripts/
 
-# 只暴露 50050，不再需要 80 端口（DNS-01 验证无需 HTTP）
+# 统一设置可执行权限
+RUN chmod +x /entrypoint.sh /scripts/*.sh
+
+# 只暴露 50050（DNS-01 验证无需 HTTP，不监听 80 端口）
 EXPOSE 50050
 
 ENTRYPOINT ["/entrypoint.sh"]
